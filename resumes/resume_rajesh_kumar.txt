@@ -1,0 +1,21 @@
+=== RESUME: RAJESH KUMAR ===
+Role: Technical Project Manager
+
+CONTACT INFORMATION
+Email: rajesh.kumar@email.com | Phone: +91 98765 43210 | Location: Hyderabad, India
+
+PROFESSIONAL SUMMARY
+Certified Project Manager (PMP) with 8 years of experience orchestrating cross-functional software initiatives in Hyderabad. Adept at agile methodology, budget tracking, risk mitigation, and client communications.
+
+CORE COMPETENCIES
+- Agile Methodologies (Scrum, Kanban)
+- Tools: Jira, Confluence, Trello, MS Project
+- Key Soft Skills: Conflict Resolution, Public Speaking, Strategic Negotiation
+
+PROFESSIONAL EXPERIENCE
+1. Senior Project Manager at EnterpriseApps Hyderabad (2021 - Present)
+   - Directed 4 parallel development streams with combined budgets of INR 1.2 Crores.
+   - Boosted sprint velocity by 25% through refined backlog grooming practices.
+2. Agile Coach / Project Coordinator at StartupNexus Noida (2018 - 2021)
+   - Transitioned engineering division from waterfall to scrum.
+   - Organized interactive agile workshops for 40+ staff members.

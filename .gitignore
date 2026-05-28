@@ -3,6 +3,8 @@
 **/.env
 resumes/.env
 
+# Ignore assignment documentation folder
+docs/
 
 # Python byte-compiled / optimized / DLL files
 __pycache__/

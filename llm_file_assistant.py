@@ -250,7 +250,7 @@ def run_groq_loop(client, model: str, user_query: str, chat_history: List[Dict[s
 def main():
     print(f"{CLR_BANNER}")
     print("=" * 70)
-    print("      🤖 GROQ-POWERED FILE SYSTEM RESUME ASSISTANT 🤖      ")
+    print("      *** GROQ-POWERED FILE SYSTEM RESUME ASSISTANT ***      ")
     print("=" * 70)
     print(f"Loading environment settings...{CLR_RESET}")
 

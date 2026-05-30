@@ -1,13 +1,14 @@
 """
-LLM-Powered File System Assistant
----------------------------------
+LLM-Powered File System Assistant (Groq Version)
+------------------------------------------------
 This script implements the interactive LLM File Assistant. It integrates
-the core file system tools from `fs_tools.py` with Google Gemini
-using the new `google-genai` SDK.
+the core file system tools from `fs_tools.py` with Groq Chat Completions
+using the official `groq` SDK and Llama-3.3.
 """
 
 import os
 import sys
+import json
 from typing import List, Dict, Any
 
 # Load environment configuration
@@ -32,7 +33,6 @@ CLR_RESET = "\033[0m"
 # ====================================================================
 
 def list_files(directory: str, extension: str = None) -> list:
-
     print(f"\n{CLR_TOOL}[Tool Invocation] calling list_files(directory={repr(directory)}, extension={repr(extension)}){CLR_RESET}")
     try:
         result = fs_tools.list_files(directory, extension)
@@ -86,7 +86,7 @@ def search_in_file(filepath: str, keyword: str) -> dict:
 
 
 # ====================================================================
-# 2. System Instructions
+# 2. System Instructions & Groq Tool Schema
 # ====================================================================
 
 SYSTEM_INSTRUCTION = """You are an expert, proactive, and precise LLM-Powered File System Assistant designed to perform document parsing, filtering, searching, and summaries inside a local directory.
@@ -104,49 +104,172 @@ GUIDELINES & SECURITY:
 4. Present summaries in clear, readable tables or neat markdown.
 """
 
+GROQ_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List all files in a directory, optionally filtered by file extension.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "directory": {"type": "string", "description": "The directory path to scan (e.g. './resumes')."},
+                    "extension": {"type": "string", "description": "Optional file extension to filter by (e.g., '.pdf', '.txt')."}
+                },
+                "required": ["directory"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read text and metadata from resume files (.pdf, .docx, .txt) with robust error handling.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filepath": {"type": "string", "description": "The path to the document file."}
+                },
+                "required": ["filepath"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Write a string of content to a specified file. Automatically creates any parent directories if missing.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filepath": {"type": "string", "description": "Target file path to write."},
+                    "content": {"type": "string", "description": "The text content payload to write."}
+                },
+                "required": ["filepath", "content"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_in_file",
+            "description": "Search for keywords inside a file (case-insensitive) and return matches with context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filepath": {"type": "string", "description": "Target file to search inside."},
+                    "keyword": {"type": "string", "description": "The search keyword or phrase."}
+                },
+                "required": ["filepath", "keyword"]
+            }
+        }
+    }
+]
+
 
 # ====================================================================
-# 3. Main Entry Point (CLI Shell Loop)
+# 3. Groq Run Loop Orchestration
+# ====================================================================
+
+def run_groq_loop(client, model: str, user_query: str, chat_history: List[Dict[str, Any]]) -> str:
+    """Orchestrates multi-turn tool calling session with Groq Chat Completions."""
+    chat_history.append({"role": "user", "content": user_query})
+    
+    max_steps = 10  # Prevent infinite loops
+    step = 0
+    
+    while step < max_steps:
+        # Call Groq API
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "system", "content": SYSTEM_INSTRUCTION}] + chat_history,
+            tools=GROQ_TOOLS,
+            tool_choice="auto"
+        )
+        
+        response_msg = response.choices[0].message
+        
+        # If the LLM has no tool calls, this is the final natural response!
+        if not response_msg.tool_calls:
+            chat_history.append({"role": "assistant", "content": response_msg.content})
+            return response_msg.content
+
+        # Append model assistant call to history.
+        # Note: Groq message formats are strictly validated. Convert to clean serializable schema structure:
+        tool_calls_dict = []
+        for tc in response_msg.tool_calls:
+            tool_calls_dict.append({
+                "id": tc.id,
+                "type": "function",
+                "function": {
+                    "name": tc.function.name,
+                    "arguments": tc.function.arguments
+                }
+            })
+            
+        chat_history.append({
+            "role": "assistant",
+            "content": response_msg.content or "",
+            "tool_calls": tool_calls_dict
+        })
+        
+        # Execute each requested tool call
+        for tool_call in response_msg.tool_calls:
+            func_name = tool_call.function.name
+            func_args = json.loads(tool_call.function.arguments)
+            
+            # Execute the wrapper tools
+            if func_name == "list_files":
+                tool_res = list_files(**func_args)
+            elif func_name == "read_file":
+                tool_res = read_file(**func_args)
+            elif func_name == "write_file":
+                tool_res = write_file(**func_args)
+            elif func_name == "search_in_file":
+                tool_res = search_in_file(**func_args)
+            else:
+                tool_res = {"status": "error", "message": f"Unknown function '{func_name}'"}
+                
+            # Feed tool response back to Groq message flow
+            chat_history.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "name": func_name,
+                "content": json.dumps(tool_res)
+            })
+            
+        step += 1
+        
+    return f"{CLR_ERR}[Error] Exceeded maximum function execution steps ({max_steps}). Loop broken.{CLR_RESET}"
+
+
+# ====================================================================
+# 4. Main Entry Point (CLI Shell Loop)
 # ====================================================================
 
 def main():
     print(f"{CLR_BANNER}")
     print("=" * 70)
-    print("      GOOGLE GEMINI-POWERED FILE SYSTEM RESUME ASSISTANT      ")
+    print("      🤖 GROQ-POWERED FILE SYSTEM RESUME ASSISTANT 🤖      ")
     print("=" * 70)
     print(f"Loading environment settings...{CLR_RESET}")
 
-    gemini_key = os.getenv("GEMINI_API_KEY")
-    if not gemini_key or gemini_key == "your_gemini_api_key_here":
-        print(f"{CLR_ERR}[CRITICAL] GEMINI_API_KEY is missing or configured as placeholder in .env!{CLR_RESET}")
-        print("Please configure your GEMINI_API_KEY in the '.env' file.")
+    groq_key = os.getenv("GROQ_API_KEY")
+    if not groq_key or groq_key == "your_groq_api_key_here":
+        print(f"{CLR_ERR}[CRITICAL] GROQ_API_KEY is missing or configured as placeholder in .env!{CLR_RESET}")
+        print("Please configure your GROQ_API_KEY in the '.env' file.")
         sys.exit(1)
         
-    from google import genai
-    from google.genai import types
+    from groq import Groq
     
-    print(f"Initializing {CLR_SUCCESS}Google Gemini{CLR_RESET} API client...")
+    print(f"Initializing {CLR_SUCCESS}Groq{CLR_RESET} API client...")
     try:
-        client = genai.Client()
-        
-        # Copy docstrings from core tools to wrappers for Gemini's tool schema generation
-        list_files.__doc__ = fs_tools.list_files.__doc__
-        read_file.__doc__ = fs_tools.read_file.__doc__
-        write_file.__doc__ = fs_tools.write_file.__doc__
-        search_in_file.__doc__ = fs_tools.search_in_file.__doc__
-        
-        # Start chat session with automatic function calling enabled!
-        chat = client.chats.create(
-            model="gemini-2.5-flash",
-            config=types.GenerateContentConfig(
-                tools=[list_files, read_file, write_file, search_in_file],
-                system_instruction=SYSTEM_INSTRUCTION,
-                temperature=0.0
-            )
-        )
-        print(f"Gemini initialized. Standard model: {CLR_BANNER}gemini-2.5-flash{CLR_RESET}")
+        client = Groq()
+        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        chat_history = []
+        print(f"Groq initialized. Standard model: {CLR_BANNER}{model}{CLR_RESET}")
     except Exception as e:
-        print(f"{CLR_ERR}Failed to initialize Gemini client: {e}{CLR_RESET}")
+        print(f"{CLR_ERR}Failed to initialize Groq client: {e}{CLR_RESET}")
         sys.exit(1)
 
     resumes_dir = os.getenv("RESUMES_DIR", "./resumes")
@@ -169,10 +292,10 @@ def main():
                 
             print(f"\n{CLR_AI}Assistant [Thinking...]{CLR_RESET}")
             
-            # Send query to chat manager
-            response = chat.send_message(user_input)
+            # Send query to Groq orchestration loop
+            answer = run_groq_loop(client, model, user_input, chat_history)
             
-            print(f"\n{CLR_AI}Assistant [Response] >{CLR_RESET} {response.text}")
+            print(f"\n{CLR_AI}Assistant [Response] >{CLR_RESET} {answer}")
             
         except KeyboardInterrupt:
             print(f"\n\n{CLR_BANNER}Goodbye! Thanks for using the Resume Assistant.{CLR_RESET}")
